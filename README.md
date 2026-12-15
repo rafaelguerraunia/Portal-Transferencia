@@ -23,6 +23,8 @@ situação física da mercadoria.
 | `src/Debug.gs` | `diagnosticarPortal()` — percorre, na ordem em que o portal depende delas, cada peça que precisa estar de pé e diz onde para. |
 | `src/STO-Frontend.html` | Portal do Planejamento (Bootstrap 5) servido por `HtmlService`. |
 | `src/Tema_SmartHub.html` | Aparência e componentes comuns aos portais Smart Hub (KPIs, filtros, relógio, data da base). |
+| `src/Idioma_Traducao.html` | Interruptor **PT-BR \| EN** e dicionário português → inglês da tela (ver "Idioma" abaixo). Posto na página pelo `doGet`, não por `include`. |
+| `testes/idioma.js` | Testes do interruptor de idioma (`node testes/idioma.js`, sem dependências). |
 | `src/appsscript.json` | Manifesto do projeto Apps Script (Drive v3 habilitado — o Sync converte XLSX). |
 
 > ⚠️ Dois nomes de arquivo **não são livres**, e errar qualquer um derruba o `doGet`
@@ -31,6 +33,52 @@ situação física da mercadoria.
 > e o `STO-Frontend.html` puxa o tema por `include('Tema_SmartHub')`.
 > Os arquivos no editor do Apps Script têm de se chamar exatamente `STO-Frontend` e
 > `Tema_SmartHub`. A etapa 1b do `diagnosticarPortal()` testa os dois.
+
+## Idioma: interruptor PT-BR / EN (dez/2026)
+
+A tela tem um interruptor **PT-BR | EN** no canto superior direito do cabeçalho, ao lado do tema
+(☀/☾). No celular, onde o cabeçalho não cabe, ele flutua no canto. A escolha fica guardada no
+navegador. Trocar não recarrega a tela nem perde filtro, seleção ou o que foi digitado.
+
+**Como funciona.** A tela continua escrita em português. O arquivo `Idioma_Traducao` tem o
+interruptor e um dicionário português → inglês (o mesmo motor do Portal de Pedidos). Com EN ligado,
+ele troca na página cada texto que está no dicionário, inclusive o que a tela desenha depois com os
+dados (status, avisos, dicas dos botões, `alert`/`confirm`), e volta tudo ao original em PT-BR.
+Quem põe o arquivo na página é o `doGet` do `STO-Backend` (`comIdioma_`), logo depois do `<head>`.
+A tela não faz `include` dele: só tem o lugar do interruptor (`<span data-idioma="sh-seg">`).
+Custo: 31 KB a mais na página (11 KB comprimidos). Em PT-BR o script não observa nada. Em EN,
+desenhar 3.000 linhas leva ~0,8 s a mais.
+
+**O que fica em português:**
+
+- dado da planilha e do SAP: descrição de material, fornecedor, causas e status vindos da base;
+- a maior parte das mensagens de erro que vêm do servidor (as de sincronização e de ME2W estão no
+  dicionário);
+- o título da aba do navegador, a exportação para Excel e os e-mails (firmadas e emergenciais).
+
+**Texto novo na tela?** Acrescente uma linha no dicionário, no fim do `Idioma_Traducao`:
+`"texto em português": "English"`. `{}` casa com número, data ou nome:
+`"{} linhas de STO": "{} STO rows"`. Texto só do `STO-Frontend` vai na seção dele
+(`// [tela STO-Frontend]` … `// [/tela]`). Texto do tema ou que vem do servidor (status,
+mensagens) vai na comum, no começo. **Na dúvida, na comum.** O cabeçalho do arquivo explica as
+outras regras. Texto fora do dicionário só continua em português: nada quebra.
+
+**Publicar (uma vez):**
+
+1. Crie o arquivo novo `Idioma_Traducao` como **HTML** (Arquivo → Novo → HTML), com esse nome
+   exato, e cole o `src/Idioma_Traducao.html`.
+2. Cole o `STO-Backend` (`.gs`), o `Debug` (`.gs`) e o `STO-Frontend` (`.html`). A tela só ganhou
+   o lugar do interruptor no cabeçalho.
+3. **Implantar → Gerenciar implantações → editar → Versão: Nova versão → Implantar.** O link
+   `/exec` usa a versão publicada, não a salva.
+
+A ordem não importa. Sem o `Idioma_Traducao` no projeto, a tela abre como antes, só sem o
+interruptor (o `diagnosticarPortal()` avisa na etapa 1b).
+
+**O botão não aparece?** Rode `idiomaDiagnostico()` no editor. Ela confere no código salvo se o
+`Idioma_Traducao` está inteiro, se o script dele está sem erro e se o `STO-Backend` põe o
+interruptor na página, e diz qual peça falta. Se der tudo ✓, falta publicar uma nova versão. Se a
+função nem existir, o `STO-Backend` do projeto ainda é o antigo.
 
 ## Abas da planilha
 
