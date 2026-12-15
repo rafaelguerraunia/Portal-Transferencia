@@ -79,10 +79,92 @@ function doGet(e) {
 
   // O nome tem de bater com o do arquivo no editor do Apps Script (STO-Frontend),
   // que é também o do disco. Divergir aqui derruba o doGet inteiro.
-  const template = HtmlService.createTemplateFromFile('STO-Frontend');
-  return template.evaluate()
+  const template = telaTemplate_('STO-Frontend');
+  return comIdioma_(template.evaluate()
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
-    .setTitle("Portal de Transferência de Material");
+    .setTitle("Portal de Transferência de Material"));
+}
+
+// ============================================================================
+// IDIOMA — interruptor PT-BR / EN (dez/2026). Ver o arquivo Idioma_Traducao.
+//
+// O doGet passa a página por comIdioma_, que põe o Idioma_Traducao logo depois do <head>.
+// As telas não fazem include dele: só têm o lugar do interruptor ([data-idioma]).
+// NUNCA LANÇA: sem o arquivo no projeto, ou com qualquer erro aqui, a página sai como
+// sempre saiu, em português e sem o interruptor.
+// ============================================================================
+
+// A tela que o doGet está montando (telaTemplate_). Diz ao idiomaDaPagina_ qual seção do
+// dicionário mandar. Vazia: o dicionário inteiro.
+var IDIOMA_TELA_ = '';
+
+function telaTemplate_(nome) {
+  IDIOMA_TELA_ = nome;
+  return HtmlService.createTemplateFromFile(nome);
+}
+
+function comIdioma_(saida) {
+  try {
+    if (!saida || typeof saida.getContent !== 'function') return saida;
+    const html = String(saida.getContent() || '');
+    const head = html.match(/<head(\s[^>]*)?>/i);
+    const idioma = head ? idiomaDaPagina_(IDIOMA_TELA_) : '';
+    if (!idioma) return saida;
+    const pos = head.index + head[0].length;
+    saida.setContent(html.slice(0, pos) + idioma + html.slice(pos));
+  } catch (err) {
+    console.warn('comIdioma_: página sai sem o interruptor PT-BR / EN — ' + err);
+  }
+  return saida;
+}
+
+function idiomaArquivo_() {
+  try {
+    return HtmlService.createHtmlOutputFromFile('Idioma_Traducao').getContent();
+  } catch (err) {
+    return '';
+  }
+}
+
+// O Idioma_Traducao como vai para a página: sem o comentário de cabeçalho (é para quem edita o
+// arquivo) e com o dicionário da seção comum mais o da tela. As seções "// [tela X]" das outras
+// telas saem. Tela desconhecida leva tudo, que é o certo, só mais pesado.
+function idiomaDaPagina_(tela) {
+  const html = idiomaArquivo_().replace(/^\s*<!-- =+[\s\S]*?-->\s*/, '');
+  return html.replace(/[ \t]*\/\/ \[tela ([\w-]+)\][\s\S]*?\/\/ \[\/tela\][ \t]*\r?\n?/g, function (bloco, nome) {
+    return !tela || nome === tela ? bloco : '';
+  });
+}
+
+/**
+ * Rode no editor quando o botão PT-BR | EN não aparecer. Confere, no código SALVO, cada peça:
+ * o arquivo Idioma_Traducao inteiro, o script dele sem erro em cada tela, e o doGet pondo o
+ * interruptor na página. O link /exec usa a versão PUBLICADA: com tudo ✓ aqui e o botão sumido
+ * lá, falta publicar uma nova versão.
+ */
+function idiomaDiagnostico() {
+  const erros = [];
+  const arquivo = idiomaArquivo_();
+  if (!arquivo) {
+    erros.push('Não há arquivo HTML chamado Idioma_Traducao no projeto (Arquivo → Novo → HTML, com esse nome exato).');
+  } else if (arquivo.indexOf('window.portalIdioma') === -1 || !/<\/script>\s*$/.test(arquivo)) {
+    erros.push('O Idioma_Traducao está incompleto ou com outro conteúdo: apague o conteúdo e cole de novo o Idioma_Traducao inteiro.');
+  } else {
+    const telas = (arquivo.match(/\/\/ \[tela [\w-]+\]/g) || []).map(function (m) { return m.slice(9, -1); });
+    telas.concat(['']).forEach(function (tela) {
+      const script = (idiomaDaPagina_(tela).match(/<script>([\s\S]*)<\/script>/) || [])[1] || '';
+      try { new Function(script); } catch (e) { erros.push('O script do Idioma_Traducao tem erro (' + (tela || 'dicionário inteiro') + '): ' + e); }
+    });
+    console.log('✓ Idioma_Traducao: ' + Math.round(arquivo.length / 1024) + ' KB, ' + telas.length + ' seções de tela, script sem erro');
+  }
+  let conteudo = '<!DOCTYPE html><html><head></head><body></body></html>';
+  comIdioma_({ getContent: function () { return conteudo; }, setContent: function (c) { conteudo = c; } });
+  if (conteudo.indexOf('window.portalIdioma') === -1) erros.push('O STO-Backend salvo não pôs o interruptor na página.');
+  else console.log('✓ STO-Backend põe o interruptor em toda página');
+  if (erros.length) erros.forEach(function (e) { console.log('✗ ' + e); });
+  else console.log('Tudo certo no código salvo. Se o botão não aparece no link, publique uma nova versão: ' +
+                  'Implantar → Gerenciar implantações → lápis → Versão: Nova versão → Implantar.');
+  return erros;
 }
 
 function validateToken(tokenInput) {

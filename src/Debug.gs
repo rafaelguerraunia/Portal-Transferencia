@@ -196,6 +196,17 @@ function dgArquivosHtml_(rel) {
              "INTEIRO — a tela nao chega nem a pedir dados.");
   }
 
+  // O interruptor PT-BR / EN: sem o arquivo a pagina abre em portugues, sem o botao.
+  const id = dgEtapa_(rel, "Idioma_Traducao (interruptor PT-BR / EN)", function () {
+    return HtmlService.createHtmlOutputFromFile("Idioma_Traducao").getContent().length;
+  }, "AVISO");
+  if (id.ok) {
+    dgDizer_(rel, "", "ok   Idioma_Traducao existe (" + id.valor + " caracteres)");
+  } else {
+    dgDizer_(rel, "AVISO", "Sem o arquivo HTML Idioma_Traducao: o portal abre em portugues, sem o " +
+             "botao PT-BR | EN. Rode idiomaDiagnostico() para ver o que falta.");
+  }
+
   // O teste que vale por todos: monta a pagina como o doGet monta.
   const p = dgEtapa_(rel, "template.evaluate() (a montagem que o doGet faz)", function () {
     return HtmlService.createTemplateFromFile("STO-Frontend").evaluate().getContent().length;

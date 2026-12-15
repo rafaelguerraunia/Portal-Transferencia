@@ -1,0 +1,626 @@
+<!-- =========================================================================
+  IDIOMA — interruptor PT-BR / EN de Portal de Transferência (dez/2026)
+
+  NÃO É PUXADO PELAS TELAS. O doGet (comIdioma_, no STO-Backend) põe este arquivo em toda
+  página, logo depois do <head>. Sem ele no projeto, a página sai em português, como sempre saiu.
+  Mesmo motor do Portal de Pedidos; só o dicionário e os pontos de ligação são deste projeto.
+
+  COMO FUNCIONA. As telas continuam escritas em português. Com EN ligado, este script troca
+  na página cada texto que está no dicionário (fim do arquivo) — inclusive o que a tela
+  desenha depois, com os dados. Voltar para PT-BR devolve o texto original. A escolha fica
+  guardada no navegador e vale para todas as telas deste projeto.
+
+  O que não é traduzido: dado da planilha/SAP (nomes, descrições, códigos), a maior parte das
+  mensagens de erro que vêm do servidor, o título da aba do navegador e as exportações.
+
+  ONDE FICA O INTERRUPTOR. No elemento [data-idioma] do cabeçalho da tela (o valor é a
+  classe que ele copia, para ficar igual aos botões vizinhos — ex.: data-idioma="sh-seg").
+  Tela sem cabeçalho visível: flutua no canto superior direito.
+
+  TEXTO NOVO NUMA TELA? Acrescente uma linha no dicionário: "texto em português": "English".
+    - A chave é o texto como aparece na tela, com os espaços repetidos reduzidos a um.
+    - {} na chave casa com qualquer trecho (número, data, nome): "{} pedidos": "{} orders".
+      No inglês, {} usa o próximo trecho e {2} o segundo, para quando a ordem muda.
+    - Todo molde precisa de algum texto fixo além dos {} (nem que seja um separador " • ").
+    - "Rótulo: valor" e "12 pedidos" já são montados a partir de "Rótulo:" e "pedidos".
+  Texto que não está no dicionário continua em português — nada quebra.
+
+  SEÇÕES DO DICIONÁRIO. Para a página não levar o dicionário inteiro, o doGet manda a seção
+  comum e só a seção da tela que está abrindo (idiomaDaPagina_, no STO-Backend). Texto que
+  só existe numa tela vai na seção dela; texto de mais de uma tela, do tema ou que vem do
+  servidor (status, mensagens) vai na comum. NA DÚVIDA, PONHA NA COMUM: ela vai para todas.
+========================================================================== -->
+<style>
+.idioma-seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:rgba(148,163,184,.14);
+  border:1px solid rgba(148,163,184,.3); font:700 11px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+.idioma-seg button { border:0; background:transparent; color:#94a3b8; padding:5px 9px; border-radius:6px; cursor:pointer;
+  font:inherit; letter-spacing:.03em; }
+.idioma-seg button.on { background:rgba(148,163,184,.3); color:#f8fafc; }
+.idioma-flutuante { position:fixed; top:10px; right:10px; z-index:2147483000; background:rgba(15,23,42,.86);
+  box-shadow:0 4px 14px rgba(0,0,0,.25); }
+[data-idioma] { display:inline-flex; align-items:center; }
+</style>
+<script>
+(function () {
+  'use strict';
+  if (window.portalIdioma) return;
+  var CHAVE = 'portal.idioma';
+  var DIC = dicionario();
+  var ATRIBUTOS = ['title', 'placeholder', 'aria-label'];
+  var PULAR = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, CODE: 1, PRE: 1, TEMPLATE: 1 };
+  var tem = Object.prototype.hasOwnProperty;
+
+  var idioma = 'pt';
+  try { if (localStorage.getItem(CHAVE) === 'en') idioma = 'en'; } catch (e) {}
+
+  // ---------------- tradução de um texto ----------------
+  function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  // Chave com {} é molde: "{} pedidos" casa com "12 pedidos". No inglês, {} pega o próximo
+  // valor e {2} pega o segundo (para quando a ordem muda).
+  var MOLDES = [];
+  Object.keys(DIC).forEach(function (pt) {
+    if (pt.indexOf('{}') < 0) return;
+    var partes = pt.split('{}');
+    var guarda = partes.reduce(function (a, b) { return b.length > a.length ? b : a; }, '');
+    if (!guarda.trim()) return;   // "{}{}" casaria com tudo; "{} • {}" tem o separador como âncora
+    MOLDES.push({ re: new RegExp('^' + partes.map(esc).join('([\\s\\S]+?)') + '$'), en: DIC[pt], guarda: guarda });
+  });
+  MOLDES.sort(function (a, b) { return b.guarda.length - a.guarda.length; });   // o mais específico primeiro
+
+  function exato(t) { return tem.call(DIC, t) && t.indexOf('{}') < 0 ? DIC[t] : null; }
+  function montar(en, m) {
+    var i = 0;
+    return en.replace(/\{(\d*)\}/g, function (x, n) {
+      var v = m[n ? +n : ++i];
+      if (v == null) return '';
+      return traduzir(v) || v;   // o trecho é mais curto que o texto: a recursão termina
+    });
+  }
+  var cache = new Map();
+  function traduzir(t) {
+    if (cache.has(t)) return cache.get(t);
+    var r = buscar(t);
+    if (cache.size > 20000) cache.clear();
+    cache.set(t, r);
+    return r;
+  }
+  // Datas por extenso do toLocaleDateString('pt-BR'): "terça-feira, 15 de dezembro de 2026".
+  var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var DIAS = { 'segunda': 'Monday', 'terça': 'Tuesday', 'quarta': 'Wednesday', 'quinta': 'Thursday', 'sexta': 'Friday', 'sábado': 'Saturday', 'domingo': 'Sunday' };
+  var ABREV = { jan: 0, fev: 1, mar: 2, abr: 3, mai: 4, jun: 5, jul: 6, ago: 7, set: 8, out: 9, nov: 10, dez: 11 };
+  function data(t) {
+    // "15/Dez/2026", "15/Dez" (formatCustomDate dos back-ends)
+    var c = /^(\d{1,2})\/([A-Za-z]{3})(\/\d{2,4})?$/.exec(t), i3 = c && ABREV[c[2].toLowerCase()];
+    if (c && i3 != null) {
+      var mm = MONTHS[i3].slice(0, 3);
+      return c[1] + '/' + (c[2] === c[2].toUpperCase() ? mm.toUpperCase() : mm) + (c[3] || '');
+    }
+    var m = /^(?:([A-Za-zÀ-ÿ]+)(?:-feira)?,? )?(\d{1,2}) de ([a-zç]+)(\.?)(?: de (\d{4}))?$/i.exec(t);
+    if (!m) return null;
+    var nome = m[3].toLowerCase(), dia = m[1] && DIAS[m[1].toLowerCase()], mes = -1;
+    for (var i = 0; i < 12 && mes < 0; i++) if (m[4] ? MESES[i].slice(0, 3) === nome : MESES[i] === nome) mes = i;
+    if (mes < 0 || (m[1] && !dia)) return null;
+    return (dia ? dia + ', ' : '') + (m[4] ? MONTHS[mes].slice(0, 3) : MONTHS[mes]) + ' ' + m[2] + (m[5] ? ', ' + m[5] : '');
+  }
+  function buscar(t) {
+    if (!/[A-Za-zÀ-ÿ]{2}/.test(t)) return null;
+    var r = exato(t);
+    if (r != null) return r;
+    if ((r = data(t))) return r;
+    for (var i = 0; i < MOLDES.length; i++) {
+      var p = MOLDES[i];
+      if (t.indexOf(p.guarda) < 0) continue;
+      var m = p.re.exec(t);
+      if (m) return montar(p.en, m);
+    }
+    // "Rótulo: valor" — o rótulo traduz, o valor só se for conhecido (nome, código e data ficam)
+    var d = t.indexOf(': ');
+    if (d > 0) {
+      var rot = exato(t.slice(0, d + 1)) || (exato(t.slice(0, d)) != null ? exato(t.slice(0, d)) + ':' : null);
+      if (rot != null) { var v = t.slice(d + 2); return rot + ' ' + (traduzir(v) || v); }
+    }
+    // ícone na frente: "🔄 Com transf." a partir de "Com transf."
+    var ic = /^([^A-Za-zÀ-ÿ0-9"'(]+\s)(.+)$/.exec(t);
+    if (ic && traduzir(ic[2]) != null) return ic[1] + traduzir(ic[2]);
+    // reticências: "Carregando..." a partir de "Carregando"
+    var r3 = /^(.+?)\s*(\.\.\.|…)$/.exec(t);
+    if (r3 && exato(r3[1]) != null) return exato(r3[1]) + r3[2];
+    // pontuação nas pontas — o <wbr> parte "Trânsito Físico (Full)" em "Trânsito Físico (" e "Full)"
+    var pp = /^([\s(\/|·–—-]*)(.*?[A-Za-zÀ-ÿ0-9.])([\s)(\/|·:–—-]*)$/.exec(t);
+    if (pp && (pp[1] || pp[3]) && pp[2].length < t.length && traduzir(pp[2]) != null) return pp[1] + traduzir(pp[2]) + pp[3];
+    // número na frente ou atrás: "12 pedidos", "Pedidos 12"
+    var n = /^([\d.,%+\-–]+)\s+(.+)$/.exec(t) || /^(.+?)\s+([\d.,%+\-–]+)$/.exec(t);
+    if (n) {
+      var a = exato(n[1]), b = exato(n[2]);
+      if (b != null) return n[1] + ' ' + b;
+      if (a != null) return a + ' ' + n[2];
+    }
+    return null;
+  }
+  function normalizar(v) { return v.replace(/\s+/g, ' ').trim(); }
+  function traduzirTexto(v) {
+    var t = normalizar(v);
+    var en = t && traduzir(t);
+    if (en == null) return null;
+    return v.match(/^\s*/)[0] + en + v.match(/\s*$/)[0];
+  }
+  // Mensagem de várias linhas (alert/confirm): linha a linha.
+  function traduzirLivre(msg) {
+    return String(msg).split('\n').map(function (l) { return traduzirTexto(l) || l; }).join('\n');
+  }
+
+  // ---------------- aplicar na página ----------------
+  function intocavel(el) { return PULAR[el.nodeName] || el.isContentEditable || el.getAttribute('translate') === 'no'; }
+  function pular(el) {
+    for (; el && el.nodeType === 1; el = el.parentNode) if (intocavel(el)) return true;
+    return false;
+  }
+  // O texto original fica no próprio nó: quando a tela escreve outro texto, ele vira o novo original.
+  // `conferido`: quem chama já sabe que o nó não está dentro de script/textarea/translate="no".
+  function trocarTexto(n, conferido) {
+    var v = n.nodeValue;
+    if (v === n.__idEn || !/[A-Za-zÀ-ÿ]/.test(v) || (!conferido && pular(n.parentNode))) return;
+    var en = traduzirTexto(v);
+    if (en == null || en === v) { n.__idEn = undefined; return; }
+    n.__idPt = v; n.__idEn = en; n.nodeValue = en;
+  }
+  function trocarAtributo(el, a) {
+    var v = el.getAttribute(a);
+    var guardado = el.__idAt && el.__idAt[a];
+    if (v == null || (guardado && v === guardado.en) || pular(el)) return;
+    var en = traduzirTexto(v);
+    if (en == null || en === v) { if (guardado) delete el.__idAt[a]; return; }
+    el.__idAt = el.__idAt || {};
+    el.__idAt[a] = { pt: v, en: en };
+    el.setAttribute(a, en);
+  }
+  // Desce pela árvore pulando de uma vez os ramos intocáveis: numa tabela de milhares de
+  // células, conferir os ancestrais de cada texto custaria mais que a tradução.
+  var FILTRO = { acceptNode: function (n) {
+    return n.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : (intocavel(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP);
+  } };
+  function varrer(raiz) {
+    if (raiz.nodeType === 3) { trocarTexto(raiz); return; }
+    if (raiz.nodeType !== 1 || pular(raiz)) return;
+    var w = document.createTreeWalker(raiz, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, FILTRO), n;
+    while ((n = w.nextNode())) trocarTexto(n, true);
+    var els = [raiz].concat([].slice.call(raiz.querySelectorAll('[title],[placeholder],[aria-label]')));
+    els.forEach(function (el) { ATRIBUTOS.forEach(function (a) { if (el.hasAttribute && el.hasAttribute(a)) trocarAtributo(el, a); }); });
+  }
+  function restaurar() {
+    var w = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT, null), n;
+    while ((n = w.nextNode())) {
+      if (n.__idEn !== undefined && n.nodeValue === n.__idEn) n.nodeValue = n.__idPt;
+      n.__idEn = undefined;
+    }
+    [].forEach.call(document.querySelectorAll('[title],[placeholder],[aria-label]'), function (el) {
+      if (!el.__idAt) return;
+      Object.keys(el.__idAt).forEach(function (a) { if (el.getAttribute(a) === el.__idAt[a].en) el.setAttribute(a, el.__idAt[a].pt); });
+      el.__idAt = null;
+    });
+  }
+  var obs = new MutationObserver(function (lista) {
+    lista.forEach(function (m) {
+      if (m.type === 'characterData') trocarTexto(m.target);
+      else if (m.type === 'attributes') trocarAtributo(m.target, m.attributeName);
+      else for (var i = 0; i < m.addedNodes.length; i++) varrer(m.addedNodes[i]);
+    });
+    obs.takeRecords();   // o que ficou na fila são as nossas próprias trocas: nada da tela roda no meio
+  });
+  function ligar() {
+    obs.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATRIBUTOS });
+  }
+
+  // Gráficos do Chart.js desenham no canvas, fora do alcance do texto da página: os rótulos passam aqui.
+  var graficoRegistrado = false;
+  function registrarGrafico() {
+    if (graficoRegistrado || !window.Chart || typeof Chart.register !== 'function') return;
+    graficoRegistrado = true;
+    function trad(l) { return idioma === 'en' && typeof l === 'string' ? (traduzirTexto(l) || l) : l; }
+    Chart.register({ id: 'portalIdioma', beforeUpdate: function (c) {
+      var d = c.data;
+      if (!d) return;
+      if (d.labels && d.labels !== c.$idLab) { c.$idPt = d.labels; }
+      if (c.$idPt) d.labels = c.$idLab = c.$idPt.map(trad);
+      (d.datasets || []).forEach(function (s) {
+        if (s.label !== s.$idEn) s.$idPt = s.label;
+        s.label = s.$idEn = trad(s.$idPt);
+      });
+    } });
+  }
+  function atualizarGraficos() {
+    registrarGrafico();
+    if (!window.Chart || !Chart.instances) return;
+    Object.keys(Chart.instances).forEach(function (k) { try { Chart.instances[k].update(); } catch (e) {} });
+  }
+
+  // alert/confirm/prompt das telas
+  ['alert', 'confirm', 'prompt'].forEach(function (f) {
+    var orig = window[f];
+    if (typeof orig !== 'function') return;
+    window[f] = function (msg) {
+      var a = [].slice.call(arguments);
+      if (idioma === 'en' && msg != null) a[0] = traduzirLivre(msg);
+      return orig.apply(window, a);
+    };
+  });
+
+  // ---------------- o interruptor ----------------
+  var sw = document.createElement('div');
+  sw.setAttribute('translate', 'no');
+  sw.setAttribute('role', 'group');
+  sw.setAttribute('aria-label', 'Idioma / Language');
+  sw.innerHTML = '<button type="button" data-v="pt" title="Português (Brasil)">PT-BR</button>' +
+                 '<button type="button" data-v="en" title="English">EN</button>';
+  sw.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('button');
+    if (b) definir(b.getAttribute('data-v'));
+  });
+  var langOriginal = document.documentElement.getAttribute('lang');
+  function marcar() {
+    [].forEach.call(sw.querySelectorAll('button'), function (b) {
+      var ativo = b.getAttribute('data-v') === idioma;
+      b.classList.toggle('on', ativo);
+      b.setAttribute('aria-pressed', ativo ? 'true' : 'false');
+    });
+    if (idioma === 'en') document.documentElement.setAttribute('lang', 'en');
+    else if (langOriginal == null) document.documentElement.removeAttribute('lang');
+    else document.documentElement.setAttribute('lang', langOriginal);
+  }
+  // Mora no último [data-idioma] visível do cabeçalho (o valor é a classe que ele copia, para
+  // ficar igual aos botões vizinhos). Sem nenhum visível, flutua no canto superior direito.
+  function posicionar() {
+    if (!document.body) return;
+    var alvos = document.querySelectorAll('[data-idioma]'), lugar = null;
+    // visibility:hidden ocupa lugar mas não aparece (há overlays que fecham assim e continuam no layout)
+    for (var i = alvos.length - 1; i >= 0 && !lugar; i--) {
+      var caixa = alvos[i].getClientRects()[0];
+      // fora da tela na horizontal (cabeçalho que não cabe no celular) conta como invisível
+      if (caixa && caixa.left < innerWidth && caixa.right > 0 && getComputedStyle(alvos[i]).visibility !== 'hidden') lugar = alvos[i];
+    }
+    var pai = lugar || document.body;
+    var classe = lugar ? (lugar.getAttribute('data-idioma') || 'idioma-seg') : 'idioma-seg idioma-flutuante';
+    if (sw.parentNode !== pai) pai.appendChild(sw);
+    if (sw.className !== classe) sw.className = classe;
+  }
+
+  function definir(v) {
+    v = v === 'en' ? 'en' : 'pt';
+    try { localStorage.setItem(CHAVE, v); } catch (e) {}
+    if (v === idioma) return;
+    idioma = v;
+    marcar();
+    if (idioma === 'en') { varrer(document.documentElement); ligar(); }
+    else { obs.disconnect(); restaurar(); }
+    atualizarGraficos();
+  }
+
+  window.portalIdioma = { definir: definir, atual: function () { return idioma; }, traduzir: function (t) { return idioma === 'en' ? (traduzirTexto(String(t)) || t) : t; } };
+
+  marcar();
+  if (idioma === 'en') ligar();   // pega o HTML conforme o navegador monta a página
+  document.addEventListener('DOMContentLoaded', function () {
+    if (idioma === 'en') varrer(document.documentElement);
+    posicionar();
+    registrarGrafico();
+    // Cabeçalho que aparece depois (tela que troca de visão). Dentro do quadro de pintura, que
+    // calcula o layout de qualquer jeito: fora dele, ler a posição a cada segundo forçaria um
+    // layout a mais (~10 ms/s numa tabela de 3.000 linhas).
+    setInterval(function () { requestAnimationFrame(posicionar); }, 1000);
+  });
+
+  // ===================== DICIONÁRIO =====================
+  // "português (como aparece na tela)": "English". Ver o cabeçalho deste arquivo.
+  function dicionario() {
+    return {
+    // ---- comum: vai para todas as telas ----
+    "A data dos arquivos de origem ainda não foi registrada pela sincronização.": "The date of the source files has not been recorded by the sync yet.",
+    "Aba ME2W não encontrada.": "ME2W tab not found.",
+    "Aba ME2W sem as colunas Smarthub ({}). Rode a sincronização antes de confirmar.": "ME2W tab without the Smarthub columns ({}). Run the sync before confirming.",
+    "Aba ME2W sem colunas-chave. Cabeçalho: {}": "ME2W tab without key columns. Header: {}",
+    "Abr": "Apr",
+    "Ago": "Aug",
+    "Aguardando Confirmação": "Awaiting Confirmation",
+    "As bases estão sendo sincronizadas neste momento. Aguarde alguns segundos e salve novamente.": "The data is being synced right now. Wait a few seconds and save again.",
+    "As bases estão sendo sincronizadas neste momento. Aguarde alguns segundos e tente novamente.": "The data is being synced right now. Wait a few seconds and try again.",
+    "Buscar…": "Search…",
+    "Clique fora para soltar": "Click outside to release",
+    "Clique para fixar o card": "Click to pin the card",
+    "Clique para somar ao filtro": "Click to add to the filter",
+    "Clique para tirar do filtro": "Click to remove from the filter",
+    "Cobre": "Covers",
+    "Cobre a semana": "Covers the week",
+    "Cobre com transferência": "Covers with transfer",
+    "Com transf.": "With transf.",
+    "Consumo +7D": "Consumption +7D",
+    "Dentro da BR14": "Inside BR14",
+    "Dez": "Dec",
+    "Dias disp · CD BR14": "Days avail · BR14 DC",
+    "Dias disp · Planta {}": "Days avail · Plant {}",
+    "Disponível na BR14": "Available at BR14",
+    "Disponível no CD": "Available at DC",
+    "Divergência (Falta Física)": "Mismatch (Physical Shortage)",
+    "Divergência (Sobra Física)": "Mismatch (Physical Surplus)",
+    "Envio Parcial": "Partial Shipment",
+    "Estoque & Compras": "Stock & Purchasing",
+    "Estoque · Planta {}": "Stock · Plant {}",
+    "Extração mais recente dos arquivos de origem no Drive{}": "Latest extraction of the source files on Drive{}",
+    "Faltam": "Short",
+    "Fev": "Feb",
+    "Filtrar esta coluna": "Filter this column",
+    "Firme": "Firm",
+    "Fluxo Concluído com Sucesso": "Flow Completed Successfully",
+    "Há Estoque para Semana?": "Stock for the Week?",
+    "Há estoque p/ a semana · SAP": "Stock for the week · SAP",
+    "Limpa o filtro": "Clears the filter",
+    "Limpar": "Clear",
+    "Mai": "May",
+    "Observando:": "Watching:",
+    "Out": "Oct",
+    "Pedidos em aberto": "Open orders",
+    "Pendente Criação STO": "Pending STO Creation",
+    "Pendente de Separação": "Pending Separation",
+    "Prioridade inválida: {}": "Invalid priority: {}",
+    "Pré-Agendado": "Pre-Scheduled",
+    "Próximo consumo ·": "Next consumption ·",
+    "Recebimento Parcial": "Partial Receipt",
+    "Revisão Urgente(Completo/Cancelado)": "Urgent Review(Complete/Cancelled)",
+    "Risco de ruptura": "Stockout risk",
+    "Ruptura": "Stockout",
+    "Sem consumo": "No consumption",
+    "Sem consumo +7D": "No consumption +7D",
+    "Separado": "Separated",
+    "Set": "Sep",
+    "Sobram": "Surplus",
+    "Solicitar ajuste": "Request adjustment",
+    "Status Transporte": "Transport Status",
+    "Suprimento no CD BR14": "Supply at BR14 DC",
+    "Todos · {}": "All · {}",
+    "Trânsito Documentado": "Documented Transit",
+    "Trânsito Físico (Full)": "Physical Transit (Full)",
+    "amanhã": "tomorrow",
+    "como disponível.": "as available.",
+    "em reposição": "in replenishment",
+    "em {} dias": "in {} days",
+    "há menos de 1 hora": "less than 1 hour ago",
+    "há {}": "{} ago",
+    "há {}h": "{}h ago",
+    "não conta": "does not count",
+    "pedido{} em aberto": "open order{}",
+    "requer transf.": "requires transf.",
+    "retido em Insp. Qualidade —": "held in Quality Insp. —",
+    "{} · planta {}": "{} · plant {}",
+    "{}/{}/{} não encontrada na ME2W. Atualize o portal.": "{}/{}/{} not found in ME2W. Refresh the portal.",
+    "— dias": "— days",
+    "⚠️ R.R.P. c/ Pedidos": "⚠️ R.R.P. w/ Orders",
+    "⚠️ R.R.P. s/ Pedidos": "⚠️ R.R.P. w/o Orders",
+    "✅ Suficiente (Físico)": "✅ Sufficient (Physical)",
+    "📦 Salvo por Pedidos BR14": "📦 Saved by BR14 Orders",
+    "📦 Salvo por Pedidos {}": "📦 Saved by {} Orders",
+    "🚨 R.R.P. c/ Pedidos Atrasados": "🚨 R.R.P. w/ Late Orders",
+    "Carregando": "Loading",
+    "Carregando dados": "Loading data",
+    "Erro": "Error",
+    "Erro:": "Error:",
+    "Sim": "Yes",
+    "Atualizar": "Refresh",
+    "Todos": "All",
+    "Confirmar": "Confirm",
+    "Aguarde": "Please wait",
+    "Salvando": "Saving",
+    "{} às {}": "{} at {}",
+    "{} · {}": "{} · {}",
+    "{} | {}": "{} | {}",
+    "1-Urgente": "1-Urgent",
+    "2-Alto": "2-High",
+    "4-Baixo": "4-Low",
+    "Trânsito Físico": "Physical Transit",
+    "Falta Física": "Physical Shortage",
+    "Sobra Física": "Physical Surplus",
+    "Revisão Urgente": "Urgent Review",
+    "Completo": "Complete",
+    "Cancelado": "Cancelled",
+    "Em Trânsito": "In Transit",
+    "{} linha de STO em {} documento": "{} STO row in {} document",
+    "{} linhas de STO em {} documento": "{} STO rows in {} document",
+    "{} linhas de STO em {} documentos": "{} STO rows in {} documents",
+    "vencido": "overdue",
+    "hoje": "today",
+    "Divergência": "Mismatch",
+    "Físico": "Physical",
+    "dias": "days",
+    "dia": "day",
+    "{} ped. aberto 🔍": "{} open order 🔍",
+    "Pedidos": "Orders",
+    "Pedidos Atrasados": "Late Orders",
+    "R.R.P. c": "R.R.P. w",
+    "R.R.P. s": "R.R.P. w/o",
+    "Ver o rastreio desta carga": "View this load's tracking",
+    // [tela STO-Frontend]
+    "(Selecionar Tudo)": "(Select All)",
+    "(Sem transporte)": "(No transport)",
+    "(Vazio)": "(Empty)",
+    ". A prioridade é calculada pelos dias de cobertura na planta destino (clique no badge para definir à mão) e a causa de desvio, pelas regras do sistema.": ". The priority is calculated from the days of coverage at the destination plant (click the badge to set it by hand) and the deviation cause, from the system rules.",
+    "0-Crítico": "0-Critical",
+    "A Causa de Desvio será preenchida automaticamente pelas regras do sistema. A Prioridade não muda.": "The Deviation Cause will be filled in automatically by the system rules. The Priority does not change.",
+    "Ag. Início de trânsito": "Aw. Transit Start",
+    "Aguardando Transportadora": "Awaiting Carrier",
+    "Aguardando confirmação": "Awaiting confirmation",
+    "Ambiente de Análise Automática:": "Automatic Analysis Environment:",
+    "Antecipação de transferência": "Transfer brought forward",
+    "Apresenta a situação física e documental da mercadoria entre o pedido, separação e entrega.": "Shows the physical and document status of the goods between order, picking and delivery.",
+    "Automática, pelos dias de cobertura": "Automatic, by days of coverage",
+    "Ações": "Actions",
+    "Base de dados": "Database",
+    "Bloqueado": "Locked",
+    "Buscar...": "Search...",
+    "Cancelar": "Cancel",
+    "Carregando dados...": "Loading data...",
+    "Carregando data...": "Loading date...",
+    "Causa do Desvio": "Deviation Cause",
+    "Causas:": "Causes:",
+    "Cobertura em dias": "Coverage in days",
+    "Compacto": "Compact",
+    "Compras e qualidade": "Purchasing and quality",
+    "Confirm. Planej.": "Planning Confirm.",
+    "Confirmado": "Confirmed",
+    "Confirmar e Salvar": "Confirm and Save",
+    "Confirmação desfeita.": "Confirmation undone.",
+    "Confortável": "Comfortable",
+    "Considera o Estoque Físico e as Ordens Abertas na Janela (+7D).": "Considers Physical Stock and Open Orders in the Window (+7D).",
+    "Data Confirmada": "Confirmed Date",
+    "Data SAP": "SAP Date",
+    "Definida à mão": "Set by hand",
+    "Demanda x estoque": "Demand x stock",
+    "Densidade da tabela": "Table density",
+    "Descrição": "Description",
+    "Desfazendo confirmação...": "Undoing confirmation...",
+    "Desfazer a confirmação de {}? Isto apaga o que o Smart Hub preencheu nesta linha — confirmação, data, quantidade, prioridade e causa de desvio. A linha permanece na planilha; ela deixa de aparecer aqui porque já está completa ou cancelada no SAP e passa a não ter confirmação.": "Undo the confirmation of {}? This erases what Smart Hub filled in on this row — confirmation, date, quantity, priority and deviation cause. The row stays in the spreadsheet; it stops appearing here because it is already complete or cancelled in SAP and no longer has a confirmation.",
+    "Desfazer confirmação": "Undo confirmation",
+    "Dias Disp CD BR14": "Days Avail. DC BR14",
+    "Dias Disp Planta {}": "Days Avail. Plant {}",
+    "Dias de Estoque": "Days of Stock",
+    "Documento": "Document",
+    "Entrou no sistema em": "Entered the system on",
+    "Erro desconhecido ao salvar.": "Unknown error while saving.",
+    "Estes são os pedidos em aberto associados a este material no momento da consulta.": "These are the open orders associated with this material at the time of the query.",
+    "Estoque +7D": "Stock +7D",
+    "Estoque BR14": "BR14 Stock",
+    "Estoque Conjunto Plantas": "Combined Plants Stock",
+    "Estoque Destino": "Destination Stock",
+    "Estoque Planta {}": "Plant {} Stock",
+    "Exportar": "Export",
+    "Falha ao carregar a base — {}": "Failed to load the data — {}",
+    "Falha ao recalcular as prioridades: {}": "Failed to recalculate the priorities: {}",
+    "Falha ao salvar: {}": "Failed to save: {}",
+    "Falta de Pedido": "Missing Order",
+    "Falta de estoque": "Out of stock",
+    "Fechar": "Close",
+    "Filtrar pelo Status de Transporte puro, sem o restante do fluxo": "Filter by the plain Transport Status, without the rest of the flow",
+    "Filtrar pelo Status do Fluxo": "Filter by Flow Status",
+    "Finalizado": "Completed",
+    "Firmado em": "Firmed on",
+    "Firmado por": "Firmed by",
+    "Fornecedor": "Supplier",
+    "Indo ao destino de descarga": "Heading to unloading destination",
+    "Indo ao local de Coleta": "Heading to Pickup location",
+    "Informar Ajuste": "Report Adjustment",
+    "Insp Qualidade": "Quality Insp",
+    "Insp. Qualidade": "Quality Insp.",
+    "Já possui STO · firme": "Already has STO · firm",
+    "KPIs da Transferência: status sem card correspondente — {}": "Transfer KPIs: status without a matching card — {}",
+    "Lotes salvos com sucesso!": "Batches saved successfully!",
+    "Lê de novo os dias de cobertura e refaz as prioridades automáticas. As definidas à mão ficam.": "Reads the days of coverage again and redoes the automatic priorities. Those set by hand stay.",
+    "Material / Descrição": "Material / Description",
+    "Material em QI": "Material in QI",
+    "Material {} · planta {}: {} com Status Planejamento \"Firme\". Só entram as firmes: aguardando confirmação, solicitar ajuste e revisão urgente são quantidade que ainda não está de pé.": "Material {} · plant {}: {} with Planning Status \"Firm\". Only firm ones count: awaiting confirmation, request adjustment and urgent review are quantities that are not settled yet.",
+    "Mostra na tabela o mesmo extrato do card de Estoque & Compras, um dado abaixo do outro": "Shows in the table the same summary as the Stock & Purchasing card, one figure below the other",
+    "Nenhum dado encontrado para os filtros selecionados.": "No data found for the selected filters.",
+    "Nenhum detalhe encontrado.": "No details found.",
+    "Nova Data:": "New Date:",
+    "Nova Qtde": "New Qty",
+    "Nº Pedido": "Order No.",
+    "Não": "No",
+    "Não foi possível carregar a base": "Could not load the data",
+    "Não foi possível desfazer a confirmação de {}. Atualize o portal e tente de novo.": "Could not undo the confirmation of {}. Refresh the portal and try again.",
+    "Não foi possível salvar {}. A ordem pode não estar mais na base ou a confirmação veio sem data. Atualize o portal.": "Could not save {}. The order may no longer be in the data or the confirmation came without a date. Refresh the portal.",
+    "Não há dados para exportar com os filtros antigos/atuais.": "There is no data to export with the current filters.",
+    "O rastreio das STOs não pôde ser lido ({}). A exportação sai com essas colunas vazias.": "The STO tracking could not be read ({}). The export comes out with those columns empty.",
+    "O servidor não respondeu em 90 segundos. Normalmente é a planilha em recálculo — tente de novo em alguns minutos. Se persistir, veja Execuções no editor do Apps Script.": "The server did not respond in 90 seconds. It is usually the spreadsheet recalculating — try again in a few minutes. If it persists, check Executions in the Apps Script editor.",
+    "O servidor recusou a leitura da base.": "The server refused to read the data.",
+    "O transporte não seguirá pelos próximos steps.": "The transport will not proceed through the next steps.",
+    "Origem": "Source",
+    "Origem / Doc.": "Origin / Doc.",
+    "Os dados chegaram, mas a tela falhou ao montá-los.": "The data arrived, but the screen failed to build it.",
+    "Pedido Atrasado": "Late Order",
+    "Pendente criação STO": "Pending STO creation",
+    "Planta": "Plant",
+    "Planta Destino": "Destination Plant",
+    "Planta Pedido": "Order Plant",
+    "Postergação de transferência": "Transfer postponed",
+    "Preparando exportação...": "Preparing export...",
+    "Prioridade": "Priority",
+    "Prioridade:": "Priority:",
+    "Prioridades recalculadas — {}": "Priorities recalculated — {}",
+    "Próximo consumo": "Next consumption",
+    "Qtd Confirmada": "Confirmed Qty",
+    "Qtd Ped. Abertos": "Open Orders Qty",
+    "Qtd Pedido Aberto": "Open Order Qty",
+    "Qtd. Pedido": "Order Qty",
+    "Qtde SAP": "SAP Qty",
+    "Quantidade alterada": "Quantity changed",
+    "REQ é somente leitura": "REQ is read-only",
+    "Rastreio das STOs indisponível na exportação": "STO tracking unavailable in the export",
+    "Recalculando prioridades...": "Recalculating priorities...",
+    "Reflete a situação operacional da linha.": "Reflects the operational status of the row.",
+    "Revisão urgente": "Urgent review",
+    "Salvando múltiplos itens...": "Saving multiple items...",
+    "Salvando prioridade...": "Saving priority...",
+    "Salvando...": "Saving...",
+    "Salvar": "Save",
+    "Salvo com sucesso!": "Saved successfully!",
+    "Selecione ao menos um item de STO usando as caixas de seleção à esquerda.": "Select at least one STO item using the checkboxes on the left.",
+    "Sem prioridade": "No priority",
+    "Sim · {}": "Yes · {}",
+    "Situação": "Status",
+    "Status Estoque": "Stock Status",
+    "Status Estoque Inteligente:": "Smart Stock Status:",
+    "Status Planejamento": "Planning Status",
+    "Status Planejamento:": "Planning Status:",
+    "Status de Est.": "Stock Status",
+    "Status do Fluxo": "Flow Status",
+    "Status do Fluxo:": "Flow Status:",
+    "Suficiente": "Sufficient",
+    "Tema": "Theme",
+    "Tempo de Resposta": "Response Time",
+    "Tentar de novo": "Try again",
+    "Todas as plantas": "All plants",
+    "Transferencias": "Transfers",
+    "Transferência de Material": "Material Transfer",
+    "Transportadora Contratada": "Carrier Contracted",
+    "Ult.Alteração Deliver Date": "Last Change Deliver Date",
+    "Ult.Alteração Order Qty": "Last Change Order Qty",
+    "Unidade": "Unit",
+    "Urgente": "Urgent",
+    "Utilize os botões nas colunas para": "Use the buttons in the columns to",
+    "Ver estoque e compras": "View stock and purchasing",
+    "Veredito +7D": "Verdict +7D",
+    "Visão Planejamento SmartHub · movimentações interplantas (STO)": "SmartHub Planning View · inter-plant movements (STO)",
+    "Você selecionou": "You selected",
+    "ainda não mapeado para um step da viagem.": "not yet mapped to a trip step.",
+    "completo ou cancelado no SAP": "complete or cancelled in SAP",
+    "confirmado e batendo com o SAP": "confirmed and matching SAP",
+    "confirmação difere do SAP": "confirmation differs from SAP",
+    "item(ns) para salvar.": "item(s) to save.",
+    "linha de STO": "STO row",
+    "linhas de STO": "STO rows",
+    "mudaram.": "changed.",
+    "mudou.": "changed.",
+    "pesquisar, selecionar múltiplos itens e aplicar filtros": "search, select multiple items and apply filters",
+    "requisição ainda sem ordem": "requisition still without an order",
+    "sem data confirmada": "no confirmed date",
+    "{} item(ns) salvo(s). {} falhou(ram): {}": "{} item(s) saved. {} failed: {}",
+    "{} ped. aberto{} 🔍": "{} open order{} 🔍",
+    "{} · auto": "{} · auto",
+    "{} — clique para mudar": "{} — click to change",
+    "{} — filtrado por: {}": "{} — filtered by: {}",
+    "{} — {} de {} valores": "{} — {} of {} values",
+    "{}Status atual:": "{}Current status:",
+    "↻ Recalcular prioridades": "↻ Recalculate priorities",
+    "✖ Demanda cancelada.": "✖ Demand cancelled.",
+    "👁 Habilitar Status de Est.": "👁 Show Stock Status",
+    "👁 Ocultar Status de Est.": "👁 Hide Stock Status",
+    "💾 Confirmar Salvamento": "💾 Confirm Save",
+    "💾 Salvar Selecionados": "💾 Save Selected",
+    "📦 Detalhes dos Pedidos Abertos": "📦 Open Order Details",
+    "📦 Salvo": "📦 Saved",
+    "🔒 Somente Leitura": "🔒 Read Only",
+    "🔗 Já possui STO, total {}": "🔗 Already has STO, total {}",
+    "🚚 Rastreio do Transporte": "🚚 Transport Tracking",
+    "🚨 Emergencial": "🚨 Emergency",
+    // [/tela]
+    };
+  }
+})();
+</script>
