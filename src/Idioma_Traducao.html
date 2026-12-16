@@ -31,12 +31,14 @@
   servidor (status, mensagens) vai na comum. NA DÚVIDA, PONHA NA COMUM: ela vai para todas.
 ========================================================================== -->
 <style>
-.idioma-seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:rgba(148,163,184,.14);
-  border:1px solid rgba(148,163,184,.3); font:700 11px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-.idioma-seg button { border:0; background:transparent; color:#94a3b8; padding:5px 9px; border-radius:6px; cursor:pointer;
+/* Cinza com transparência e texto herdado: serve em cabeçalho escuro e claro. Quem quiser o visual
+   dos botões vizinhos põe a classe deles em data-idioma (ex.: data-idioma="sh-seg"). */
+.idioma-seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px; background:rgba(128,128,128,.12);
+  border:1px solid rgba(128,128,128,.35); font:700 11px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+.idioma-seg button { border:0; background:transparent; color:inherit; opacity:.65; padding:5px 9px; border-radius:6px; cursor:pointer;
   font:inherit; letter-spacing:.03em; }
-.idioma-seg button.on { background:rgba(148,163,184,.3); color:#f8fafc; }
-.idioma-flutuante { position:fixed; top:10px; right:10px; z-index:2147483000; background:rgba(15,23,42,.86);
+.idioma-seg button.on { background:rgba(128,128,128,.3); opacity:1; }
+.idioma-flutuante { position:fixed; top:10px; right:10px; z-index:2147483000; background:rgba(15,23,42,.86); color:#f8fafc;
   box-shadow:0 4px 14px rgba(0,0,0,.25); }
 [data-idioma] { display:inline-flex; align-items:center; }
 </style>
@@ -57,15 +59,25 @@
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   // Chave com {} é molde: "{} pedidos" casa com "12 pedidos". No inglês, {} pega o próximo
   // valor e {2} pega o segundo (para quando a ordem muda).
-  var MOLDES = [];
+  // "· descontando o estoque" vale também sem o "· " das pontas: é assim que ele chega como trecho de um molde.
+  // Não quando o {} fica na ponta tirada: "· {} docas" sem o "· " casaria com "Limpeza de docas".
+  var PONTAS = /^([·•–—|]\s+)?(.*?)(\s+[·•–—|])?$/;
+  Object.keys(DIC).forEach(function (pt) {
+    var a = PONTAS.exec(pt), b = PONTAS.exec(DIC[pt]);
+    if ((a[1] && /^\{\}/.test(a[2])) || (a[3] && /\{\}$/.test(a[2]))) return;
+    if ((a[1] || a[3]) && a[2] && !tem.call(DIC, a[2]) && (a[1] || '') === (b[1] || '') && (a[3] || '') === (b[3] || '')) DIC[a[2]] = b[2];
+  });
+  var MOLDES = [], SEPARADORES = [];
   Object.keys(DIC).forEach(function (pt) {
     if (pt.indexOf('{}') < 0) return;
     var partes = pt.split('{}');
     var guarda = partes.reduce(function (a, b) { return b.length > a.length ? b : a; }, '');
     if (!guarda.trim()) return;   // "{}{}" casaria com tudo; "{} • {}" tem o separador como âncora
-    MOLDES.push({ re: new RegExp('^' + partes.map(esc).join('([\\s\\S]+?)') + '$'), en: DIC[pt], guarda: guarda });
+    var m = { re: new RegExp('^' + partes.map(esc).join('([\\s\\S]+?)') + '$'), en: DIC[pt], guarda: guarda, fixo: partes.join('').length };
+    // "{}, {}", "{} · {}": só separador — fica para o fim, depois das regras de rótulo, ícone e número
+    (/^[\s,·•|;]+$/.test(partes.join('')) ? SEPARADORES : MOLDES).push(m);
   });
-  MOLDES.sort(function (a, b) { return b.guarda.length - a.guarda.length; });   // o mais específico primeiro
+  MOLDES.sort(function (a, b) { return b.guarda.length - a.guarda.length || b.fixo - a.fixo; });   // o mais específico primeiro
 
   function exato(t) { return tem.call(DIC, t) && t.indexOf('{}') < 0 ? DIC[t] : null; }
   function montar(en, m) {
@@ -73,7 +85,8 @@
     return en.replace(/\{(\d*)\}/g, function (x, n) {
       var v = m[n ? +n : ++i];
       if (v == null) return '';
-      return traduzir(v) || v;   // o trecho é mais curto que o texto: a recursão termina
+      var nucleo = v.trim(), tr = nucleo && traduzir(nucleo);   // o trecho é mais curto que o texto: a recursão termina
+      return tr == null ? v : v.slice(0, v.indexOf(nucleo)) + tr + v.slice(v.indexOf(nucleo) + nucleo.length);
     });
   }
   var cache = new Map();
@@ -88,14 +101,22 @@
   var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var DIAS = { 'segunda': 'Monday', 'terça': 'Tuesday', 'quarta': 'Wednesday', 'quinta': 'Thursday', 'sexta': 'Friday', 'sábado': 'Saturday', 'domingo': 'Sunday' };
+  // "qua 16/12", "sáb 19/12/2026" (dia da semana abreviado na frente da data)
+  var SEM = { seg: 'Mon', ter: 'Tue', qua: 'Wed', qui: 'Thu', sex: 'Fri', 'sáb': 'Sat', sab: 'Sat', dom: 'Sun' };
+  var DSEM = '(seg|ter|qua|qui|sex|sáb|sab|dom)\\.? (\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?(?: \\d{1,2}[:h]\\d{2})?)';   // "qua 16/12", "Sex 30/10 07:00"
+  var REW = new RegExp('^' + DSEM + '( a ' + DSEM + ')?$', 'i');
   var ABREV = { jan: 0, fev: 1, mar: 2, abr: 3, mai: 4, jun: 5, jul: 6, ago: 7, set: 8, out: 9, nov: 10, dez: 11 };
   function data(t) {
-    // "15/Dez/2026", "15/Dez" (formatCustomDate dos back-ends)
-    var c = /^(\d{1,2})\/([A-Za-z]{3})(\/\d{2,4})?$/.exec(t), i3 = c && ABREV[c[2].toLowerCase()];
+    // "15/Dez/2026", "15/Dez", "15/Dez/2026 18:00" (formatCustomDate dos back-ends)
+    var c = /^(\d{1,2})\/([A-Za-z]{3})(\/\d{2,4})?(\s+\d{1,2}[:h]\d{2}(?::\d{2})?)?$/.exec(t), i3 = c && ABREV[c[2].toLowerCase()];
     if (c && i3 != null) {
       var mm = MONTHS[i3].slice(0, 3);
-      return c[1] + '/' + (c[2] === c[2].toUpperCase() ? mm.toUpperCase() : mm) + (c[3] || '');
+      return c[1] + '/' + (c[2] === c[2].toUpperCase() ? mm.toUpperCase() : mm) + (c[3] || '') + (c[4] || '');
     }
+    var w = REW.exec(t);
+    if (w) return SEM[w[1].toLowerCase()] + ' ' + w[2] + (w[3] ? ' to ' + SEM[w[4].toLowerCase()] + ' ' + w[5] : '');
+    var my = /^([A-Za-zç]+) de (\d{4})$/i.exec(t);   // "Agosto de 2026": o cabeçalho de mês do calendário
+    if (my) { var im = MESES.indexOf(my[1].toLowerCase()); if (im >= 0) return MONTHS[im] + ' ' + my[2]; }
     var m = /^(?:([A-Za-zÀ-ÿ]+)(?:-feira)?,? )?(\d{1,2}) de ([a-zç]+)(\.?)(?: de (\d{4}))?$/i.exec(t);
     if (!m) return null;
     var nome = m[3].toLowerCase(), dia = m[1] && DIAS[m[1].toLowerCase()], mes = -1;
@@ -117,7 +138,8 @@
     // "Rótulo: valor" — o rótulo traduz, o valor só se for conhecido (nome, código e data ficam)
     var d = t.indexOf(': ');
     if (d > 0) {
-      var rot = exato(t.slice(0, d + 1)) || (exato(t.slice(0, d)) != null ? exato(t.slice(0, d)) + ':' : null);
+      var rot = exato(t.slice(0, d + 1)) || (exato(t.slice(0, d)) != null ? exato(t.slice(0, d)) + ':' : null) ||
+                (traduzir(t.slice(0, d)) != null ? traduzir(t.slice(0, d)) + ':' : null);
       if (rot != null) { var v = t.slice(d + 2); return rot + ' ' + (traduzir(v) || v); }
     }
     // ícone na frente: "🔄 Com transf." a partir de "Com transf."
@@ -127,14 +149,18 @@
     var r3 = /^(.+?)\s*(\.\.\.|…)$/.exec(t);
     if (r3 && exato(r3[1]) != null) return exato(r3[1]) + r3[2];
     // pontuação nas pontas — o <wbr> parte "Trânsito Físico (Full)" em "Trânsito Físico (" e "Full)"
-    var pp = /^([\s(\/|·–—-]*)(.*?[A-Za-zÀ-ÿ0-9.])([\s)(\/|·:–—-]*)$/.exec(t);
+    var pp = /^([\s(\/|·–—‹«←"“.,;-]*)(.*?[A-Za-zÀ-ÿ0-9.])([\s)(\/|·:–—›»→"”-]*)$/.exec(t);
     if (pp && (pp[1] || pp[3]) && pp[2].length < t.length && traduzir(pp[2]) != null) return pp[1] + traduzir(pp[2]) + pp[3];
-    // número na frente ou atrás: "12 pedidos", "Pedidos 12"
-    var n = /^([\d.,%+\-–]+)\s+(.+)$/.exec(t) || /^(.+?)\s+([\d.,%+\-–]+)$/.exec(t);
+    // número (ou hora) na frente ou atrás: "12 pedidos", "Pedidos 12", "09:00 Carregamento"
+    var n = /^([\d.,:%+\-–]+)\s+(.+)$/.exec(t) || /^(.+?)\s+([\d.,:%+\-–]+)$/.exec(t);
     if (n) {
       var a = exato(n[1]), b = exato(n[2]);
       if (b != null) return n[1] + ' ' + b;
       if (a != null) return a + ' ' + n[2];
+    }
+    for (var j = 0; j < SEPARADORES.length; j++) {
+      var sp = SEPARADORES[j].re.exec(t);
+      if (sp) { var r2 = montar(SEPARADORES[j].en, sp); if (r2 !== t) return r2; }
     }
     return null;
   }
@@ -168,7 +194,7 @@
   function trocarAtributo(el, a) {
     var v = el.getAttribute(a);
     var guardado = el.__idAt && el.__idAt[a];
-    if (v == null || (guardado && v === guardado.en) || pular(el)) return;
+    if (v == null || (guardado && v === guardado.en) || pular(el.nodeName === 'TEXTAREA' ? el.parentNode : el)) return;
     var en = traduzirTexto(v);
     if (en == null || en === v) { if (guardado) delete el.__idAt[a]; return; }
     el.__idAt = el.__idAt || {};
@@ -315,6 +341,9 @@
   function dicionario() {
     return {
     // ---- comum: vai para todas as telas ----
+    ". A prioridade é calculada pelos dias de cobertura na planta destino (clique no badge para definir à mão) e a causa de desvio, pelas regras do sistema.": ". The priority is calculated from the days of coverage at the destination plant (click the badge to set it by hand) and the deviation cause, from the system rules.",
+    "0-Crítico": "0-Critical",
+    "A Causa de Desvio será preenchida automaticamente pelas regras do sistema. A Prioridade não muda.": "The Deviation Cause will be filled in automatically by the system rules. The Priority does not change.",
     "A data dos arquivos de origem ainda não foi registrada pela sincronização.": "The date of the source files has not been recorded by the sync yet.",
     "Aba ME2W não encontrada.": "ME2W tab not found.",
     "Aba ME2W sem as colunas Smarthub ({}). Rode a sincronização antes de confirmar.": "ME2W tab without the Smarthub columns ({}). Run the sync before confirming.",
@@ -322,9 +351,18 @@
     "Abr": "Apr",
     "Ago": "Aug",
     "Aguardando Confirmação": "Awaiting Confirmation",
+    "Aguardando confirmação": "Awaiting confirmation",
+    "Ambiente de Análise Automática:": "Automatic Analysis Environment:",
+    "Antecipação de transferência": "Transfer brought forward",
+    "Apresenta a situação física e documental da mercadoria entre o pedido, separação e entrega.": "Shows the physical and document status of the goods between order, picking and delivery.",
     "As bases estão sendo sincronizadas neste momento. Aguarde alguns segundos e salve novamente.": "The data is being synced right now. Wait a few seconds and save again.",
     "As bases estão sendo sincronizadas neste momento. Aguarde alguns segundos e tente novamente.": "The data is being synced right now. Wait a few seconds and try again.",
+    "Automática, pelos dias de cobertura": "Automatic, by days of coverage",
     "Buscar…": "Search…",
+    "Cancelar": "Cancel",
+    "Carregando dados...": "Loading data...",
+    "Causa do Desvio": "Deviation Cause",
+    "Causas:": "Causes:",
     "Clique fora para soltar": "Click outside to release",
     "Clique para fixar o card": "Click to pin the card",
     "Clique para somar ao filtro": "Click to add to the filter",
@@ -333,71 +371,193 @@
     "Cobre a semana": "Covers the week",
     "Cobre com transferência": "Covers with transfer",
     "Com transf.": "With transf.",
+    "Compras e qualidade": "Purchasing and quality",
+    "Confirm. Planej.": "Planning Confirm.",
+    "Confirmar e Salvar": "Confirm and Save",
+    "Confirmação desfeita.": "Confirmation undone.",
+    "Considera o Estoque Físico e as Ordens Abertas na Janela (+7D).": "Considers Physical Stock and Open Orders in the Window (+7D).",
     "Consumo +7D": "Consumption +7D",
+    "Data Confirmada": "Confirmed Date",
+    "Data SAP": "SAP Date",
+    "Definida à mão": "Set by hand",
+    "Demanda x estoque": "Demand x stock",
     "Dentro da BR14": "Inside BR14",
+    "Desfazendo confirmação...": "Undoing confirmation...",
+    "Desfazer a confirmação de {}? Isto apaga o que o Smart Hub preencheu nesta linha — confirmação, data, quantidade, prioridade e causa de desvio. A linha permanece na planilha; ela deixa de aparecer aqui porque já está completa ou cancelada no SAP e passa a não ter confirmação.": "Undo the confirmation of {}? This erases what Smart Hub filled in on this row — confirmation, date, quantity, priority and deviation cause. The row stays in the spreadsheet; it stops appearing here because it is already complete or cancelled in SAP and no longer has a confirmation.",
+    "Desfazer confirmação": "Undo confirmation",
     "Dez": "Dec",
+    "Dias Disp CD BR14": "Days Avail. DC BR14",
+    "Dias Disp Planta {}": "Days Avail. Plant {}",
+    "Dias de Estoque": "Days of Stock",
     "Dias disp · CD BR14": "Days avail · BR14 DC",
     "Dias disp · Planta {}": "Days avail · Plant {}",
     "Disponível na BR14": "Available at BR14",
     "Disponível no CD": "Available at DC",
     "Divergência (Falta Física)": "Mismatch (Physical Shortage)",
     "Divergência (Sobra Física)": "Mismatch (Physical Surplus)",
+    "Entrou no sistema em": "Entered the system on",
     "Envio Parcial": "Partial Shipment",
+    "Erro desconhecido ao salvar.": "Unknown error while saving.",
     "Estoque & Compras": "Stock & Purchasing",
+    "Estoque +7D": "Stock +7D",
+    "Estoque BR14": "BR14 Stock",
+    "Estoque Conjunto Plantas": "Combined Plants Stock",
+    "Estoque Destino": "Destination Stock",
+    "Estoque Planta {}": "Plant {} Stock",
     "Estoque · Planta {}": "Stock · Plant {}",
+    "Exportar": "Export",
     "Extração mais recente dos arquivos de origem no Drive{}": "Latest extraction of the source files on Drive{}",
+    "Falha ao carregar a base — {}": "Failed to load the data — {}",
+    "Falha ao recalcular as prioridades: {}": "Failed to recalculate the priorities: {}",
+    "Falha ao salvar: {}": "Failed to save: {}",
+    "Falta de Pedido": "Missing Order",
+    "Falta de estoque": "Out of stock",
     "Faltam": "Short",
+    "Fechar": "Close",
     "Fev": "Feb",
     "Filtrar esta coluna": "Filter this column",
+    "Filtrar pelo Status de Transporte puro, sem o restante do fluxo": "Filter by the plain Transport Status, without the rest of the flow",
+    "Filtrar pelo Status do Fluxo": "Filter by Flow Status",
+    "Firmado em": "Firmed on",
+    "Firmado por": "Firmed by",
     "Firme": "Firm",
     "Fluxo Concluído com Sucesso": "Flow Completed Successfully",
     "Há Estoque para Semana?": "Stock for the Week?",
     "Há estoque p/ a semana · SAP": "Stock for the week · SAP",
+    "Informar Ajuste": "Report Adjustment",
+    "Insp. Qualidade": "Quality Insp.",
+    "Já possui STO · firme": "Already has STO · firm",
+    "KPIs da Transferência: status sem card correspondente — {}": "Transfer KPIs: status without a matching card — {}",
     "Limpa o filtro": "Clears the filter",
     "Limpar": "Clear",
+    "Lotes salvos com sucesso!": "Batches saved successfully!",
+    "Lê de novo os dias de cobertura e refaz as prioridades automáticas. As definidas à mão ficam.": "Reads the days of coverage again and redoes the automatic priorities. Those set by hand stay.",
     "Mai": "May",
+    "Material em QI": "Material in QI",
+    "Material {} · planta {}: {} com Status Planejamento \"Firme\". Só entram as firmes: aguardando confirmação, solicitar ajuste e revisão urgente são quantidade que ainda não está de pé.": "Material {} · plant {}: {} with Planning Status \"Firm\". Only firm ones count: awaiting confirmation, request adjustment and urgent review are quantities that are not settled yet.",
+    "Mostra na tabela o mesmo extrato do card de Estoque & Compras, um dado abaixo do outro": "Shows in the table the same summary as the Stock & Purchasing card, one figure below the other",
+    "Nenhum dado encontrado para os filtros selecionados.": "No data found for the selected filters.",
+    "Nova Data:": "New Date:",
+    "Nova Qtde": "New Qty",
+    "Não": "No",
+    "Não foi possível carregar a base": "Could not load the data",
+    "Não foi possível desfazer a confirmação de {}. Atualize o portal e tente de novo.": "Could not undo the confirmation of {}. Refresh the portal and try again.",
+    "Não foi possível salvar {}. A ordem pode não estar mais na base ou a confirmação veio sem data. Atualize o portal.": "Could not save {}. The order may no longer be in the data or the confirmation came without a date. Refresh the portal.",
+    "Não há dados para exportar com os filtros antigos/atuais.": "There is no data to export with the current filters.",
+    "O rastreio das STOs não pôde ser lido ({}). A exportação sai com essas colunas vazias.": "The STO tracking could not be read ({}). The export comes out with those columns empty.",
+    "O servidor não respondeu em 90 segundos. Normalmente é a planilha em recálculo — tente de novo em alguns minutos. Se persistir, veja Execuções no editor do Apps Script.": "The server did not respond in 90 seconds. It is usually the spreadsheet recalculating — try again in a few minutes. If it persists, check Executions in the Apps Script editor.",
+    "O servidor recusou a leitura da base.": "The server refused to read the data.",
     "Observando:": "Watching:",
+    "Origem / Doc.": "Origin / Doc.",
+    "Os dados chegaram, mas a tela falhou ao montá-los.": "The data arrived, but the screen failed to build it.",
     "Out": "Oct",
+    "Pedido Atrasado": "Late Order",
     "Pedidos em aberto": "Open orders",
     "Pendente Criação STO": "Pending STO Creation",
+    "Pendente criação STO": "Pending STO creation",
     "Pendente de Separação": "Pending Separation",
+    "Postergação de transferência": "Transfer postponed",
+    "Preparando exportação...": "Preparing export...",
+    "Prioridade": "Priority",
     "Prioridade inválida: {}": "Invalid priority: {}",
+    "Prioridade:": "Priority:",
+    "Prioridades recalculadas — {}": "Priorities recalculated — {}",
     "Pré-Agendado": "Pre-Scheduled",
     "Próximo consumo ·": "Next consumption ·",
+    "Qtd Confirmada": "Confirmed Qty",
+    "Qtd Ped. Abertos": "Open Orders Qty",
+    "Qtd Pedido Aberto": "Open Order Qty",
+    "Qtde SAP": "SAP Qty",
+    "Quantidade alterada": "Quantity changed",
+    "REQ é somente leitura": "REQ is read-only",
+    "Rastreio das STOs indisponível na exportação": "STO tracking unavailable in the export",
+    "Recalculando prioridades...": "Recalculating priorities...",
     "Recebimento Parcial": "Partial Receipt",
+    "Reflete a situação operacional da linha.": "Reflects the operational status of the row.",
     "Revisão Urgente(Completo/Cancelado)": "Urgent Review(Complete/Cancelled)",
+    "Revisão urgente": "Urgent review",
     "Risco de ruptura": "Stockout risk",
     "Ruptura": "Stockout",
+    "Salvando múltiplos itens...": "Saving multiple items...",
+    "Salvando prioridade...": "Saving priority...",
+    "Salvar": "Save",
+    "Salvo com sucesso!": "Saved successfully!",
+    "Selecione ao menos um item de STO usando as caixas de seleção à esquerda.": "Select at least one STO item using the checkboxes on the left.",
     "Sem consumo": "No consumption",
     "Sem consumo +7D": "No consumption +7D",
+    "Sem prioridade": "No priority",
     "Separado": "Separated",
     "Set": "Sep",
+    "Sim · {}": "Yes · {}",
     "Sobram": "Surplus",
     "Solicitar ajuste": "Request adjustment",
+    "Status Estoque": "Stock Status",
+    "Status Estoque Inteligente:": "Smart Stock Status:",
+    "Status Planejamento:": "Planning Status:",
     "Status Transporte": "Transport Status",
+    "Status de Est.": "Stock Status",
+    "Status do Fluxo": "Flow Status",
+    "Status do Fluxo:": "Flow Status:",
+    "Suficiente": "Sufficient",
     "Suprimento no CD BR14": "Supply at BR14 DC",
+    "Tempo de Resposta": "Response Time",
     "Todos · {}": "All · {}",
+    "Transferencias": "Transfers",
     "Trânsito Documentado": "Documented Transit",
     "Trânsito Físico (Full)": "Physical Transit (Full)",
+    "Ult.Alteração Deliver Date": "Last Change Deliver Date",
+    "Ult.Alteração Order Qty": "Last Change Order Qty",
+    "Urgente": "Urgent",
+    "Utilize os botões nas colunas para": "Use the buttons in the columns to",
+    "Veredito +7D": "Verdict +7D",
+    "Visão Planejamento SmartHub · movimentações interplantas (STO)": "SmartHub Planning View · inter-plant movements (STO)",
+    "Você selecionou": "You selected",
     "amanhã": "tomorrow",
     "como disponível.": "as available.",
+    "completo ou cancelado no SAP": "complete or cancelled in SAP",
+    "confirmado e batendo com o SAP": "confirmed and matching SAP",
+    "confirmação difere do SAP": "confirmation differs from SAP",
     "em reposição": "in replenishment",
     "em {} dias": "in {} days",
     "há menos de 1 hora": "less than 1 hour ago",
     "há {}": "{} ago",
     "há {}h": "{}h ago",
+    "item(ns) para salvar.": "item(s) to save.",
+    "linha de STO": "STO row",
+    "linhas de STO": "STO rows",
+    "mudaram.": "changed.",
+    "mudou.": "changed.",
     "não conta": "does not count",
     "pedido{} em aberto": "open order{}",
+    "pesquisar, selecionar múltiplos itens e aplicar filtros": "search, select multiple items and apply filters",
     "requer transf.": "requires transf.",
+    "requisição ainda sem ordem": "requisition still without an order",
     "retido em Insp. Qualidade —": "held in Quality Insp. —",
+    "sem data confirmada": "no confirmed date",
+    "{} item(ns) salvo(s). {} falhou(ram): {}": "{} item(s) saved. {} failed: {}",
+    "{} ped. aberto{} 🔍": "{} open order{} 🔍",
+    "{} · auto": "{} · auto",
     "{} · planta {}": "{} · plant {}",
+    "{} — clique para mudar": "{} — click to change",
+    "{} — filtrado por: {}": "{} — filtered by: {}",
+    "{} — {} de {} valores": "{} — {} of {} values",
     "{}/{}/{} não encontrada na ME2W. Atualize o portal.": "{}/{}/{} not found in ME2W. Refresh the portal.",
+    "{}Status atual:": "{}Current status:",
     "— dias": "— days",
+    "↻ Recalcular prioridades": "↻ Recalculate priorities",
     "⚠️ R.R.P. c/ Pedidos": "⚠️ R.R.P. w/ Orders",
     "⚠️ R.R.P. s/ Pedidos": "⚠️ R.R.P. w/o Orders",
     "✅ Suficiente (Físico)": "✅ Sufficient (Physical)",
+    "👁 Habilitar Status de Est.": "👁 Show Stock Status",
+    "👁 Ocultar Status de Est.": "👁 Hide Stock Status",
+    "💾 Confirmar Salvamento": "💾 Confirm Save",
+    "💾 Salvar Selecionados": "💾 Save Selected",
+    "📦 Salvo": "📦 Saved",
     "📦 Salvo por Pedidos BR14": "📦 Saved by BR14 Orders",
     "📦 Salvo por Pedidos {}": "📦 Saved by {} Orders",
+    "🔒 Somente Leitura": "🔒 Read Only",
+    "🔗 Já possui STO, total {}": "🔗 Already has STO, total {}",
+    "🚨 Emergencial": "🚨 Emergency",
     "🚨 R.R.P. c/ Pedidos Atrasados": "🚨 R.R.P. w/ Late Orders",
     "Carregando": "Loading",
     "Carregando dados": "Loading data",
@@ -412,6 +572,7 @@
     "{} às {}": "{} at {}",
     "{} · {}": "{} · {}",
     "{} | {}": "{} | {}",
+    "{}, {}": "{}, {}",
     "1-Urgente": "1-Urgent",
     "2-Alto": "2-High",
     "4-Baixo": "4-Low",
@@ -441,184 +602,50 @@
     "(Selecionar Tudo)": "(Select All)",
     "(Sem transporte)": "(No transport)",
     "(Vazio)": "(Empty)",
-    ". A prioridade é calculada pelos dias de cobertura na planta destino (clique no badge para definir à mão) e a causa de desvio, pelas regras do sistema.": ". The priority is calculated from the days of coverage at the destination plant (click the badge to set it by hand) and the deviation cause, from the system rules.",
-    "0-Crítico": "0-Critical",
-    "A Causa de Desvio será preenchida automaticamente pelas regras do sistema. A Prioridade não muda.": "The Deviation Cause will be filled in automatically by the system rules. The Priority does not change.",
     "Ag. Início de trânsito": "Aw. Transit Start",
     "Aguardando Transportadora": "Awaiting Carrier",
-    "Aguardando confirmação": "Awaiting confirmation",
-    "Ambiente de Análise Automática:": "Automatic Analysis Environment:",
-    "Antecipação de transferência": "Transfer brought forward",
-    "Apresenta a situação física e documental da mercadoria entre o pedido, separação e entrega.": "Shows the physical and document status of the goods between order, picking and delivery.",
-    "Automática, pelos dias de cobertura": "Automatic, by days of coverage",
     "Ações": "Actions",
     "Base de dados": "Database",
     "Bloqueado": "Locked",
     "Buscar...": "Search...",
-    "Cancelar": "Cancel",
-    "Carregando dados...": "Loading data...",
     "Carregando data...": "Loading date...",
-    "Causa do Desvio": "Deviation Cause",
-    "Causas:": "Causes:",
     "Cobertura em dias": "Coverage in days",
     "Compacto": "Compact",
-    "Compras e qualidade": "Purchasing and quality",
-    "Confirm. Planej.": "Planning Confirm.",
     "Confirmado": "Confirmed",
-    "Confirmar e Salvar": "Confirm and Save",
-    "Confirmação desfeita.": "Confirmation undone.",
     "Confortável": "Comfortable",
-    "Considera o Estoque Físico e as Ordens Abertas na Janela (+7D).": "Considers Physical Stock and Open Orders in the Window (+7D).",
-    "Data Confirmada": "Confirmed Date",
-    "Data SAP": "SAP Date",
-    "Definida à mão": "Set by hand",
-    "Demanda x estoque": "Demand x stock",
     "Densidade da tabela": "Table density",
     "Descrição": "Description",
-    "Desfazendo confirmação...": "Undoing confirmation...",
-    "Desfazer a confirmação de {}? Isto apaga o que o Smart Hub preencheu nesta linha — confirmação, data, quantidade, prioridade e causa de desvio. A linha permanece na planilha; ela deixa de aparecer aqui porque já está completa ou cancelada no SAP e passa a não ter confirmação.": "Undo the confirmation of {}? This erases what Smart Hub filled in on this row — confirmation, date, quantity, priority and deviation cause. The row stays in the spreadsheet; it stops appearing here because it is already complete or cancelled in SAP and no longer has a confirmation.",
-    "Desfazer confirmação": "Undo confirmation",
-    "Dias Disp CD BR14": "Days Avail. DC BR14",
-    "Dias Disp Planta {}": "Days Avail. Plant {}",
-    "Dias de Estoque": "Days of Stock",
     "Documento": "Document",
-    "Entrou no sistema em": "Entered the system on",
-    "Erro desconhecido ao salvar.": "Unknown error while saving.",
     "Estes são os pedidos em aberto associados a este material no momento da consulta.": "These are the open orders associated with this material at the time of the query.",
-    "Estoque +7D": "Stock +7D",
-    "Estoque BR14": "BR14 Stock",
-    "Estoque Conjunto Plantas": "Combined Plants Stock",
-    "Estoque Destino": "Destination Stock",
-    "Estoque Planta {}": "Plant {} Stock",
-    "Exportar": "Export",
-    "Falha ao carregar a base — {}": "Failed to load the data — {}",
-    "Falha ao recalcular as prioridades: {}": "Failed to recalculate the priorities: {}",
-    "Falha ao salvar: {}": "Failed to save: {}",
-    "Falta de Pedido": "Missing Order",
-    "Falta de estoque": "Out of stock",
-    "Fechar": "Close",
-    "Filtrar pelo Status de Transporte puro, sem o restante do fluxo": "Filter by the plain Transport Status, without the rest of the flow",
-    "Filtrar pelo Status do Fluxo": "Filter by Flow Status",
     "Finalizado": "Completed",
-    "Firmado em": "Firmed on",
-    "Firmado por": "Firmed by",
     "Fornecedor": "Supplier",
     "Indo ao destino de descarga": "Heading to unloading destination",
     "Indo ao local de Coleta": "Heading to Pickup location",
-    "Informar Ajuste": "Report Adjustment",
     "Insp Qualidade": "Quality Insp",
-    "Insp. Qualidade": "Quality Insp.",
-    "Já possui STO · firme": "Already has STO · firm",
-    "KPIs da Transferência: status sem card correspondente — {}": "Transfer KPIs: status without a matching card — {}",
-    "Lotes salvos com sucesso!": "Batches saved successfully!",
-    "Lê de novo os dias de cobertura e refaz as prioridades automáticas. As definidas à mão ficam.": "Reads the days of coverage again and redoes the automatic priorities. Those set by hand stay.",
     "Material / Descrição": "Material / Description",
-    "Material em QI": "Material in QI",
-    "Material {} · planta {}: {} com Status Planejamento \"Firme\". Só entram as firmes: aguardando confirmação, solicitar ajuste e revisão urgente são quantidade que ainda não está de pé.": "Material {} · plant {}: {} with Planning Status \"Firm\". Only firm ones count: awaiting confirmation, request adjustment and urgent review are quantities that are not settled yet.",
-    "Mostra na tabela o mesmo extrato do card de Estoque & Compras, um dado abaixo do outro": "Shows in the table the same summary as the Stock & Purchasing card, one figure below the other",
-    "Nenhum dado encontrado para os filtros selecionados.": "No data found for the selected filters.",
     "Nenhum detalhe encontrado.": "No details found.",
-    "Nova Data:": "New Date:",
-    "Nova Qtde": "New Qty",
     "Nº Pedido": "Order No.",
-    "Não": "No",
-    "Não foi possível carregar a base": "Could not load the data",
-    "Não foi possível desfazer a confirmação de {}. Atualize o portal e tente de novo.": "Could not undo the confirmation of {}. Refresh the portal and try again.",
-    "Não foi possível salvar {}. A ordem pode não estar mais na base ou a confirmação veio sem data. Atualize o portal.": "Could not save {}. The order may no longer be in the data or the confirmation came without a date. Refresh the portal.",
-    "Não há dados para exportar com os filtros antigos/atuais.": "There is no data to export with the current filters.",
-    "O rastreio das STOs não pôde ser lido ({}). A exportação sai com essas colunas vazias.": "The STO tracking could not be read ({}). The export comes out with those columns empty.",
-    "O servidor não respondeu em 90 segundos. Normalmente é a planilha em recálculo — tente de novo em alguns minutos. Se persistir, veja Execuções no editor do Apps Script.": "The server did not respond in 90 seconds. It is usually the spreadsheet recalculating — try again in a few minutes. If it persists, check Executions in the Apps Script editor.",
-    "O servidor recusou a leitura da base.": "The server refused to read the data.",
     "O transporte não seguirá pelos próximos steps.": "The transport will not proceed through the next steps.",
     "Origem": "Source",
-    "Origem / Doc.": "Origin / Doc.",
-    "Os dados chegaram, mas a tela falhou ao montá-los.": "The data arrived, but the screen failed to build it.",
-    "Pedido Atrasado": "Late Order",
-    "Pendente criação STO": "Pending STO creation",
     "Planta": "Plant",
     "Planta Destino": "Destination Plant",
     "Planta Pedido": "Order Plant",
-    "Postergação de transferência": "Transfer postponed",
-    "Preparando exportação...": "Preparing export...",
-    "Prioridade": "Priority",
-    "Prioridade:": "Priority:",
-    "Prioridades recalculadas — {}": "Priorities recalculated — {}",
     "Próximo consumo": "Next consumption",
-    "Qtd Confirmada": "Confirmed Qty",
-    "Qtd Ped. Abertos": "Open Orders Qty",
-    "Qtd Pedido Aberto": "Open Order Qty",
     "Qtd. Pedido": "Order Qty",
-    "Qtde SAP": "SAP Qty",
-    "Quantidade alterada": "Quantity changed",
-    "REQ é somente leitura": "REQ is read-only",
-    "Rastreio das STOs indisponível na exportação": "STO tracking unavailable in the export",
-    "Recalculando prioridades...": "Recalculating priorities...",
-    "Reflete a situação operacional da linha.": "Reflects the operational status of the row.",
-    "Revisão urgente": "Urgent review",
-    "Salvando múltiplos itens...": "Saving multiple items...",
-    "Salvando prioridade...": "Saving priority...",
     "Salvando...": "Saving...",
-    "Salvar": "Save",
-    "Salvo com sucesso!": "Saved successfully!",
-    "Selecione ao menos um item de STO usando as caixas de seleção à esquerda.": "Select at least one STO item using the checkboxes on the left.",
-    "Sem prioridade": "No priority",
-    "Sim · {}": "Yes · {}",
     "Situação": "Status",
-    "Status Estoque": "Stock Status",
-    "Status Estoque Inteligente:": "Smart Stock Status:",
     "Status Planejamento": "Planning Status",
-    "Status Planejamento:": "Planning Status:",
-    "Status de Est.": "Stock Status",
-    "Status do Fluxo": "Flow Status",
-    "Status do Fluxo:": "Flow Status:",
-    "Suficiente": "Sufficient",
     "Tema": "Theme",
-    "Tempo de Resposta": "Response Time",
     "Tentar de novo": "Try again",
     "Todas as plantas": "All plants",
-    "Transferencias": "Transfers",
     "Transferência de Material": "Material Transfer",
     "Transportadora Contratada": "Carrier Contracted",
-    "Ult.Alteração Deliver Date": "Last Change Deliver Date",
-    "Ult.Alteração Order Qty": "Last Change Order Qty",
     "Unidade": "Unit",
-    "Urgente": "Urgent",
-    "Utilize os botões nas colunas para": "Use the buttons in the columns to",
     "Ver estoque e compras": "View stock and purchasing",
-    "Veredito +7D": "Verdict +7D",
-    "Visão Planejamento SmartHub · movimentações interplantas (STO)": "SmartHub Planning View · inter-plant movements (STO)",
-    "Você selecionou": "You selected",
     "ainda não mapeado para um step da viagem.": "not yet mapped to a trip step.",
-    "completo ou cancelado no SAP": "complete or cancelled in SAP",
-    "confirmado e batendo com o SAP": "confirmed and matching SAP",
-    "confirmação difere do SAP": "confirmation differs from SAP",
-    "item(ns) para salvar.": "item(s) to save.",
-    "linha de STO": "STO row",
-    "linhas de STO": "STO rows",
-    "mudaram.": "changed.",
-    "mudou.": "changed.",
-    "pesquisar, selecionar múltiplos itens e aplicar filtros": "search, select multiple items and apply filters",
-    "requisição ainda sem ordem": "requisition still without an order",
-    "sem data confirmada": "no confirmed date",
-    "{} item(ns) salvo(s). {} falhou(ram): {}": "{} item(s) saved. {} failed: {}",
-    "{} ped. aberto{} 🔍": "{} open order{} 🔍",
-    "{} · auto": "{} · auto",
-    "{} — clique para mudar": "{} — click to change",
-    "{} — filtrado por: {}": "{} — filtered by: {}",
-    "{} — {} de {} valores": "{} — {} of {} values",
-    "{}Status atual:": "{}Current status:",
-    "↻ Recalcular prioridades": "↻ Recalculate priorities",
     "✖ Demanda cancelada.": "✖ Demand cancelled.",
-    "👁 Habilitar Status de Est.": "👁 Show Stock Status",
-    "👁 Ocultar Status de Est.": "👁 Hide Stock Status",
-    "💾 Confirmar Salvamento": "💾 Confirm Save",
-    "💾 Salvar Selecionados": "💾 Save Selected",
     "📦 Detalhes dos Pedidos Abertos": "📦 Open Order Details",
-    "📦 Salvo": "📦 Saved",
-    "🔒 Somente Leitura": "🔒 Read Only",
-    "🔗 Já possui STO, total {}": "🔗 Already has STO, total {}",
     "🚚 Rastreio do Transporte": "🚚 Transport Tracking",
-    "🚨 Emergencial": "🚨 Emergency",
     // [/tela]
     };
   }

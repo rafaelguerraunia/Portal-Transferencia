@@ -160,6 +160,7 @@ function idiomaDiagnostico() {
   let conteudo = '<!DOCTYPE html><html><head></head><body></body></html>';
   comIdioma_({ getContent: function () { return conteudo; }, setContent: function (c) { conteudo = c; } });
   if (conteudo.indexOf('window.portalIdioma') === -1) erros.push('O STO-Backend salvo não pôs o interruptor na página.');
+  else if (typeof doGet === 'function' && String(doGet).indexOf('comIdioma_') === -1) erros.push('O doGet salvo não passa a página pelo comIdioma_: cole o arquivo do doGet novo.');
   else console.log('✓ STO-Backend põe o interruptor em toda página');
   if (erros.length) erros.forEach(function (e) { console.log('✗ ' + e); });
   else console.log('Tudo certo no código salvo. Se o botão não aparece no link, publique uma nova versão: ' +
