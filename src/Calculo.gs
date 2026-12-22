@@ -415,11 +415,23 @@ function ptIndexConversao_(ss) {
 const PT_PRE_COL_VALIDO = 15;   // P
 const PT_PRE_INVALIDOS = { "DESMARCADO": 1, "CANCELADO NO TRANSPORTE": 1 };
 
+// CARGA QUEBRADA (BR14): o mesmo PO/Item/SL foi para duas cargas, e a segunda
+// ganhou um Item/SL novo no SAP. A linha dela guarda o numero novo nas duas
+// colunas, "PO / Item / SL" e "Novo Item da Quebra": iguais = o SAP ja tem o
+// numero. Diferentes = ainda nao tem, e a STO daqui nao e a quebrada.
+const PT_PRE_COL_QUEBRA = "Novo Item da Quebra";
+const PT_PRE_QUEBRADA = "Sim (quebrada)";
+
 function ptIndexPreAgend_() {
   try {
     const ss = SpreadsheetApp.openById(PT_PEDIDOS_DB_ID);
     const r = ptLerAba_(ss, PT_ABA_PRE_AGEND, 20);
     if (!r.ok) return { ok: false, motivo: r.motivo };
+
+    // Pelo nome: e uma coluna do fim, e a base antiga pode nao ter ela ainda.
+    const sh = ss.getSheetByName(PT_ABA_PRE_AGEND);
+    const cQuebra = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(ptTxt_).indexOf(PT_PRE_COL_QUEBRA) + 1;
+    const quebra = cQuebra ? sh.getRange(2, cQuebra, r.dados.length, 1).getValues() : [];
 
     const m = new Map();
     for (let i = 0; i < r.dados.length; i++) {
@@ -433,7 +445,11 @@ function ptIndexPreAgend_() {
       // MATCH pega a PRIMEIRA ocorrencia; manter a primeira e o que reproduz isso —
       // agora a primeira entre as que ainda valem (a carga refeita depois de um
       // desfazer nasce em linha nova, mais abaixo).
-      if (!m.has(chave)) m.set(chave, ptChave_(r.dados[i][19]) === "SIM");
+      if (!m.has(chave)) {
+        const novo = cQuebra ? ptTxt_(quebra[i][0]).split("/") : [];
+        m.set(chave, { separado: ptChave_(r.dados[i][19]) === "SIM",
+                       quebrada: novo.length === 3 && ptChaveDoc_(novo[0], novo[1], novo[2]) === chave });
+      }
     }
     return { ok: true, mapa: m };
   } catch (e) {
@@ -573,8 +589,8 @@ function ptCalcularLinha_(linha, ix, hoje) {
 
   if (ix.preAgend) {
     const reg = ix.preAgend.get(chaveDoc);
-    out["AO"] = reg === undefined ? "Não" : "Sim";
-    out["AP"] = reg === true ? "Sim" : "Não";
+    out["AO"] = !reg ? "Não" : (reg.quebrada ? PT_PRE_QUEBRADA : "Sim");
+    out["AP"] = reg && reg.separado ? "Sim" : "Não";
   }
   if (ix.transporte) {
     out["AQ"] = ix.transporte.get(chaveDoc) || "";

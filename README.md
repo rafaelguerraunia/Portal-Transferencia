@@ -247,10 +247,16 @@ escopo `script.scriptapp` (novo no manifesto) na primeira execução.
 
 | Coluna | O que responde |
 | --- | --- |
-| **Status Planejamento** | Situação da linha: `Firme`, `Solicitar ajuste`, `Aguardando Confirmação`, `Pendente Criação STO`, `Revisão Urgente`. |
+| **Status Planejamento** | Situação da linha: `Firme`, `Solicitar ajuste`, `Aguardando Confirmação`, `Carga quebrada: aprovar`, `Pendente Criação STO`, `Revisão Urgente`. |
 | **Status Estoque (+7D)** | Cruza estoque físico da planta destino, estoque BR14 e pedidos em aberto que chegam na janela de 7 dias. |
 | **Status do Fluxo** | Situação física e documental: combina Pré-Agendado / Separado / Status Transporte com as quantidades `Issued` / `Delivered` / `Received`. |
 | **Estoque & Compras** | O veredito de cobertura (+7D) e o selo **`Já possui STO, total X`**. O extrato inteiro abre no card, ao passar o mouse no código do material. |
+
+**`Carga quebrada: aprovar`** (BR14): o mesmo PO/Item/SL foi para duas cargas, e a segunda ganhou um
+Item/SL novo no SAP. A STO nova chega aqui já com Cód. Carga e sem aprovação, e o portal pede para
+aprovar. A marca vem da coluna `Novo Item da Quebra` da Pré-Agendamento: o `Calculo.gs` grava
+`Sim (quebrada)` em `Pré Agendado?` (coluna AO), então a AO precisa estar com `Firmar?` = `SIM` na
+`Mapa_Formulas`. Um item comum sem aprovação continua em `Aguardando Confirmação`.
 
 `Prioridade` e `Causa de Desvio` são **calculadas** — o portal não pede que o usuário digite.
 
