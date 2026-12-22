@@ -357,6 +357,8 @@ function getTransferData() {
 
     // --- CÁLCULO DAS DUAS LÓGICAS DO STATUS DO FLUXO (NOVO) ---
     let preAgendado = colPreAgendado !== -1 ? String(row[colPreAgendado]).trim().toLowerCase() : "";
+    const quebrada = preAgendado === "sim (quebrada)";   // PT_PRE_QUEBRADA, do Calculo.gs
+    if (quebrada) preAgendado = "sim";
     let separado = colSeparado !== -1 ? String(row[colSeparado]).trim().toLowerCase() : "";
     let statusTransporte = colStatusTransporte !== -1 ? String(row[colStatusTransporte]).trim() : "";
 
@@ -411,7 +413,8 @@ function getTransferData() {
     } else {
       if (origemFinal === "REQ") alertaStatus = "Pendente Criação STO";
       else {
-         if (confDate === "" && confQty === "") alertaStatus = "Aguardando Confirmação";
+         // Já tem Cód. Carga e ninguém aprovou: é o Item/SL que nasceu de uma carga quebrada.
+         if (confDate === "" && confQty === "") alertaStatus = quebrada ? "Carga quebrada: aprovar" : "Aguardando Confirmação";
          else if (dConfIso !== dSapIso || qConfNum !== qSapNum) alertaStatus = "Solicitar ajuste";
          else alertaStatus = "Firme";
       }
